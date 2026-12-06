@@ -82,12 +82,23 @@ To run setup for multiple configuration, for example with a Slurm array:
 
 ### Running simuscop as a SLURM array
 
+**Silico setup must be enabled**. For example:
+
+```toml
+[silico]
+
+[silico.simuscop]
+profiles = [
+"data/ref/profiles/hiseq4000_agilent_50x.profile",
+"data/ref/profiles/hiseq4000_idt_100x.profile",
+]
+```
+
 To run multiple simuscop with a slurm array, create a list of profiles
 
 Then run `sbatch` on this script
 
 ```
-  
 #!/bin/bash -l
 
 #SBATCH --job-name="simuscop"
@@ -102,6 +113,20 @@ sed -n "${SLURM_ARRAY_TASK_ID}p" scripts/profiles.txt
 ```
 
 ### Running varben as a SLURM array
+
+**Silico setup must be enabled**. For example:
+
+```toml
+[silico]
+
+[silico.varben]
+capture = "agilent"
+bam_files = [
+"data/exp_raw/HG001_novaseq_idt_75x.bam",
+"data/exp_raw/HG004_novaseq_idt_50x.bam",
+]
+mindepth = 30
+```
 
 It can be more efficient to share BWA index acreoss all jobs. Create a script to run a single varben instance
 
