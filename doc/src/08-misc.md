@@ -13,14 +13,13 @@ RUST_LOG=debug sherloxome setup    # detailed trace: file paths, skipped steps, 
 
 All long-running steps check whether their output already exists before running:
 
-| Step | Skipped if |
-|------|-----------|
-| File download | Output file already exists |
-| ClinVar sampling | Sampled VCF and mutation file both exist |
+| Step                    | Skipped if                               |
+|------                   |-----------                               |
+| File download           | Output file already exists               |
+| ClinVar sampling        | Sampled VCF and mutation file both exist |
 | `muteditor` BAM editing | `varben/{sample}/edit.sorted.bam` exists |
-| FASTQ generation | Both `_1.fq.gz` and `_2.fq.gz` exist |
-| hap.py analysis | `.summary.csv` exists for that run |
-
+| FASTQ generation        | Both `_1.fq.gz` and `_2.fq.gz` exist     |
+| hap.py analysis         | `.summary.csv` exists for that run       |
 This means you can safely interrupt and restart any step.
 
 ## Supported capture kits
@@ -81,6 +80,8 @@ To run setup for multiple configuration, for example with a Slurm array:
 - `simuscop` and `varben` can be run for multiple profiles. `--profile` does not need to be listed in `[silico.simuscop] profiles`: that list is what plain `sherloxome setup` runs, and the default of `prepare`. You can put them in a Slurm array. They will fail with an error instead of sampling if they are missing.
 - `samplesheet` will merge all fastq generated in a single samplesheet
 
+### Running simuscop as a SLURM array
+
 To run multiple simuscop with a slurm array, create a list of profiles
 
 Then run `sbatch` on this script
@@ -98,4 +99,55 @@ Then run `sbatch` on this script
 sed -n "${SLURM_ARRAY_TASK_ID}p" scripts/profiles.txt
 ./sherloxome setup simuscop --profile $(sed -n "${SLURM_ARRAY_TASK_ID}p" scripts/profiles.txt)
 #+end_src
+```
+
+### Running varben as a SLURM array
+
+It can be more efficient to share BWA index acreoss all jobs. Create a script to run a single varben instance
+
+```varben_array.sbatch
+#!/bin/bash -l
+# One varben run per array task: line $SLURM_ARRAY_TASK_ID of the BAM list.
+# Submitted by scripts/varben-submit.sh, which runs `setup prepare` before it.
+#
+# Usage: sbatch --array=1-N scripts/varben-array.sbatch BAM_LIST CONFIG
+
+#SBATCH --job-name=varben
+#SBATCH --partition=smp
+#SBATCH --output=%x.%A_%a.out
+#SBATCH --time=12:00:00
+#SBATCH --cpus-per-task=1   ## varben is mostly single-threaded past ~4 cores
+#SBATCH --mem=12G           ## bwa index of GRCh38 alone is ~6G
+set -euo pipefail
+
+bam=$(sed -n "${SLURM_ARRAY_TASK_ID}p" ./scripts/list_bam.txt)
+
+echo "Task ${SLURM_ARRAY_TASK_ID}: $bam"
+./sherloxome setup -c config.toml varben --bam "$bam"
+```
+
+Add a script to share the index across the array
+
+```varben_master.sh
+#!/bin/bash -l
+#SBATCH --job-name=bwa_shm
+#SBATCH --output=%x.%j.out
+#SBATCH --partition=smp
+#SBATCH --cpus-per-task=1
+#SBATCH --mem=8G
+#SBATCH --time=1:00:00
+set -euo pipefail
+
+ref=data/ref/GCA_000001405.15_GRCh38_full_analysis_set.fna
+node=$SLURMD_NODENAME
+n=$(grep -c . scripts/list_bam.txt)
+
+bwa shm "$ref"
+
+array=$(sbatch --parsable -w "$node" --array=1-"$n"%9 scripts/varben_array.sbatch)
+sbatch -p smp -w "$node" -c1 --mem=1G -t 0:10:00 \
+    -J bwa_shm_rm -o bwa_shm_rm.%j.out \
+    --dependency=afterany:"$array" --wrap "bwa shm -d"
+
+echo "index loaded on $node; array $array"
 ```
