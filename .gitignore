@@ -1,6 +1,7 @@
 doc/book
 data/exp_raw/*_simuscop.vcf.gz
 data/exp_raw/*_varben.vcf.gz
+results
 *.sdf
 clinvar.vcf.*
 clinvar_agilent.vcf.*
