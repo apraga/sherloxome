@@ -24,6 +24,9 @@ struct HappyRunSetup {
     query_bed: PathBuf,
     truth_vcf: PathBuf,
     truth_bed: PathBuf,
+    /// hap.py `--gender`. Only set for custom truth: GIAB v4.2.1 is autosomal, but v5.0q has
+    /// chrX/Y and hap.py does not predict the sex correctly from it.
+    gender: Option<&'static str>,
 }
 
 /// Analyze VCFs derived from config against their truth VCF with hap.py, then merge results.
@@ -72,6 +75,7 @@ pub fn analyze(
                 &fasta,
                 &sdf,
                 &item.prefix,
+                item.gender,
             )
         })
         .collect();
@@ -144,9 +148,9 @@ fn real_run_to_happy(
         .sample
         .parse::<giab::Patient>()
         .map_err(|_| format!("unknown GIAB patient: {}", run.sample))?;
-    let (truth_vcf, truth_bed) = match truth.get(&patient) {
-        Some(t) => (t.vcf.clone(), t.bed.clone()),
-        None => (giab::vcf_path(&patient), giab::bed_path(&patient)),
+    let (truth_vcf, truth_bed, gender) = match truth.get(&patient) {
+        Some(t) => (t.vcf.clone(), t.bed.clone(), Some(patient.gender())),
+        None => (giab::vcf_path(&patient), giab::bed_path(&patient), None),
     };
     let query_bed = captures
         .get(&run.capture)
@@ -163,6 +167,7 @@ fn real_run_to_happy(
         query_bed,
         truth_vcf,
         truth_bed,
+        gender,
     })
 }
 
@@ -196,6 +201,7 @@ fn silico_run_to_happy(
         query_bed,
         truth_vcf,
         truth_bed,
+        gender: None,
     })
 }
 
@@ -225,6 +231,18 @@ fn variant_caller_from_prefix(prefix: &str, run: &Run) -> Option<String> {
     (!caller.is_empty()).then(|| caller.to_string())
 }
 
+/// Columns of hap.py summaries which can be empty
+const FLOAT_COLUMNS: [&str; 8] = [
+    "METRIC.Recall",
+    "METRIC.Precision",
+    "METRIC.Frac_NA",
+    "METRIC.F1_Score",
+    "TRUTH.TOTAL.TiTv_ratio",
+    "QUERY.TOTAL.TiTv_ratio",
+    "TRUTH.TOTAL.het_hom_ratio",
+    "QUERY.TOTAL.het_hom_ratio",
+];
+
 /// Merge all hap.py summary CSVs in output_dir into a single merged.csv with run metadata columns.
 fn merge_summaries(
     output_dir: PathBuf,
@@ -253,6 +271,9 @@ fn merge_summaries(
                 .try_into_reader_with_file_path(Some(path))?
                 .finish()?
                 .lazy()
+                // A column without any value (e.g. F1 when there is no true positive) is read
+                // as String, which cannot be concatenated with the other summaries
+                .with_columns(FLOAT_COLUMNS.map(|c| col(c).cast(DataType::Float64)))
                 .with_column(lit(prefix).alias("prefix"))
                 .with_column(lit(run.sample).alias("patient"))
                 .with_column(lit(run.capture.to_string()).alias("capture"))
@@ -314,6 +335,7 @@ fn happy_vcfeval(
     fasta: &PathBuf,
     sdf: &PathBuf,
     prefix: &str,
+    gender: Option<&str>,
 ) -> bool {
     let out = output_dir.join(prefix);
     if out.with_extension("summary.csv").exists() {
@@ -340,6 +362,7 @@ fn happy_vcfeval(
             "-o",
             out.to_str().unwrap(),
         ])
+        .args(gender.map(|g| ["--gender", g]).into_iter().flatten())
         .status()
         .expect("Failed to run hap.py");
 
@@ -389,6 +412,27 @@ mod tests {
     }
 
     #[test]
+    fn merge_summaries_with_empty_f1() {
+        let dir = std::env::temp_dir().join(format!("sherloxome-merge-{}", std::process::id()));
+        create_dir_all(&dir).unwrap();
+        let header = "Type,Filter,TRUTH.TOTAL,TRUTH.TP,TRUTH.FN,QUERY.TOTAL,QUERY.FP,QUERY.UNK,FP.gt,FP.al,METRIC.Recall,METRIC.Precision,METRIC.Frac_NA,METRIC.F1_Score,TRUTH.TOTAL.TiTv_ratio,QUERY.TOTAL.TiTv_ratio,TRUTH.TOTAL.het_hom_ratio,QUERY.TOTAL.het_hom_ratio";
+        for (caller, row) in [
+            ("strelka", "SNP,PASS,10,0,10,5,5,0,0,0,0.0,0.0,0.0,,2.0,2.0,1.5,1.5"),
+            ("deepvariant", "SNP,PASS,10,9,1,9,0,0,0,0,0.9,1.0,0.0,0.947,2.0,2.0,1.5,1.5"),
+        ] {
+            let file = dir.join(format!("HG002_novaseq_agilent_75x.{caller}.summary.csv"));
+            std::fs::write(file, format!("{header}\n{row}\n")).unwrap();
+        }
+        let result = merge_summaries(dir.clone(), 2, 2, 2, 0).map_err(|e| e.to_string());
+        let merged = std::fs::read_to_string(dir.join("merged.csv"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        result.unwrap();
+        let merged = merged.unwrap();
+        assert_eq!(merged.lines().count(), 3);
+        assert!(merged.contains("0.947"));
+    }
+
+    #[test]
     fn custom_truth_overrides_giab() {
         let conf: Config = toml::from_str(
             r#"
@@ -408,12 +452,14 @@ mod tests {
         let custom = happy(run(None));
         assert_eq!(custom.truth_vcf, PathBuf::from("t2t.vcf.gz"));
         assert_eq!(custom.truth_bed, PathBuf::from("t2t.bed"));
+        assert_eq!(custom.gender, Some("male"));
 
         let mut other = run(None);
         other.sample = "HG003".to_string();
         let default = happy(other);
         assert_eq!(default.truth_vcf, giab::vcf_path(&giab::Patient::HG003));
         assert_eq!(default.truth_bed, giab::bed_path(&giab::Patient::HG003));
+        assert_eq!(default.gender, None);
     }
 
     #[test]
