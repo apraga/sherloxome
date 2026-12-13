@@ -48,3 +48,18 @@ For each patient, files are saved to `data/ref/`:
 
 FASTQ files are **not** downloaded. For real patients, the generated `samplesheet-{capture}.csv` files contain Google Cloud Storage URLs; Nextflow downloads them during the pipeline run.
 
+## Other truth sets (T2T)
+
+Sherloxome only downloads GIAB v4.2.1 on GRCh38. Any other truth set must be downloaded manually and set in `[truth.<patient>]`. For instance, for HG002 v5.0q on T2T-CHM13v2.0, update the configuration file to:
+
+```toml
+fasta = "data/ref/chm13v2.0_maskedY.rCRS.fa"
+
+[capture]
+agilent = "data/ref/capture/agilent.targets.chm13_lifted.bed"
+
+[truth.HG002]
+vcf = "data/ref/HG002_CHM13v2.0_v5.0q_smvar.vcf.gz"
+bed = "data/ref/HG002_CHM13v2.0_v5.0q_smvar.benchmark.bed"
+```
+Note that chromosomes must be named `chr1`, `chr2`... in the FASTA and the query VCFs, as in the truth VCF.

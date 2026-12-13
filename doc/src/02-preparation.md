@@ -72,8 +72,8 @@ agilent-col6a1 = "data/ref/capture/agilent-col6a1.targets.grch38.bed"
 # Optional: custom truth VCF and BED (local files) for a patient, e.g. for T2T.
 # Default is GIAB v4.2.1 on GRCh38. The reference must match `fasta`.
 # [truth.HG002]
-# vcf = "data/ref/HG002_chm13_truth.vcf.gz"
-# bed = "data/ref/HG002_chm13_truth.bed"
+# vcf = "data/ref/HG002_CHM13v2.0_v5.0q_smvar.vcf.gz"
+# bed = "data/ref/HG002_CHM13v2.0_v5.0q_smvar.benchmark.bed"
 ```
 
 See also the [filenaming scheme](050-filenaming.md).

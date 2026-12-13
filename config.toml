@@ -52,5 +52,5 @@ agilent-col6a1 = "data/ref/capture/agilent.targets.grch38.bed"
 # Optional: path custom truth VCF and BED (local files) for T2T.
 # Default is GIAB v4.2.1 on GRCh38. 
 # [truth.HG002]
-# vcf = "data/ref/HG002_chm13_truth.vcf.gz"
-# bed = "data/ref/HG002_chm13_truth.bed"
+# vcf = "data/ref/HG002_CHM13v2.0_v5.0q_smvar.vcf.gz"
+# bed = "data/ref/HG002_CHM13v2.0_v5.0q_smvar.benchmark.bed"

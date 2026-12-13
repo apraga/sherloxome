@@ -52,6 +52,16 @@ impl FromStr for Patient {
     }
 }
 
+impl Patient {
+    /// Sex, as expected by hap.py `--gender`
+    pub fn gender(&self) -> &'static str {
+        match self {
+            Patient::HG002 | Patient::HG003 | Patient::HG005 | Patient::HG006 => "male",
+            Patient::HG001 | Patient::HG004 | Patient::HG007 => "female",
+        }
+    }
+}
+
 const BASE_URL: &str = "https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release";
 
 /// GIAB FTP sub-path that is unique to each patient.
