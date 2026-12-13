@@ -6,7 +6,7 @@ use crate::check_deps;
 use crate::giab;
 use crate::resolve_fasta;
 use crate::run::{run_from_filename, run_to_string, Run};
-use crate::setup::Config; //, RealConfig, SilicoConfig, filter_available_runs};
+use crate::setup::{Config, TruthConfig}; //, RealConfig, SilicoConfig, filter_available_runs};
 use glob::glob;
 use polars::lazy::prelude::*;
 use polars::prelude::*;
@@ -45,7 +45,7 @@ pub fn analyze(
     let candidates = runs.len();
     let queue: Vec<HappyRunSetup> = runs
         .into_iter()
-        .filter_map(|(run, vcf)| run_to_happy(run, vcf, &conf.capture))
+        .filter_map(|(run, vcf)| run_to_happy(run, vcf, &conf.capture, &conf.truth))
         .collect();
     let matched = queue.len();
 
@@ -110,12 +110,13 @@ fn run_to_happy(
     run: Run,
     query_vcf: PathBuf,
     captures: &HashMap<String, String>,
+    truth: &HashMap<giab::Patient, TruthConfig>,
 ) -> Option<HappyRunSetup> {
     match run.silico {
         Some(_) => silico_run_to_happy(run, query_vcf, captures)
             .map_err(|e| log::warn!("{e}"))
             .ok(),
-        None => real_run_to_happy(run, query_vcf, captures)
+        None => real_run_to_happy(run, query_vcf, captures, truth)
             .map_err(|e| log::warn!("{e}"))
             .ok(),
     }
@@ -132,18 +133,21 @@ fn happy_prefix(query_vcf: &Path) -> Result<String, Box<dyn Error>> {
         .ok_or_else(|| format!("invalid query VCF filename: {:?}", query_vcf).into())
 }
 
-/// For a GIB run, find reference data
+/// For a GIAB run, find reference data: custom truth from the config if set, GIAB v4.2.1 otherwise
 fn real_run_to_happy(
     run: Run,
     query_vcf: PathBuf,
     captures: &HashMap<String, String>,
+    truth: &HashMap<giab::Patient, TruthConfig>,
 ) -> Result<HappyRunSetup, Box<dyn Error>> {
     let patient = run
         .sample
         .parse::<giab::Patient>()
         .map_err(|_| format!("unknown GIAB patient: {}", run.sample))?;
-    let truth_vcf = giab::vcf_path(&patient);
-    let truth_bed = giab::bed_path(&patient);
+    let (truth_vcf, truth_bed) = match truth.get(&patient) {
+        Some(t) => (t.vcf.clone(), t.bed.clone()),
+        None => (giab::vcf_path(&patient), giab::bed_path(&patient)),
+    };
     let query_bed = captures
         .get(&run.capture)
         .map(PathBuf::from)
@@ -348,12 +352,16 @@ fn happy_vcfeval(
 
 /// Download missing GIAB truth VCF (.vcf.gz + .tbi) and BED for every real run in the queue.
 /// Silico runs are skipped — their truth VCF is produced by the setup step.
+/// Custom truth files are skipped too, as they are provided by the user.
 fn download_missing(items: &[HappyRunSetup]) {
     log::debug!("Downloading GIAB missing VCF/BEDs if needed");
     for item in items {
         let Some(patient) = giab::patient_from_filename(&item.truth_vcf) else {
             continue;
         };
+        if item.truth_vcf != giab::vcf_path(&patient) {
+            continue;
+        }
         crate::setup::download_giab_run(&patient);
     }
 }
@@ -378,6 +386,34 @@ mod tests {
             depth: 50,
             silico: silico.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn custom_truth_overrides_giab() {
+        let conf: Config = toml::from_str(
+            r#"
+            fasta = "chm13.fa"
+            [capture]
+            agilent = "agilent.bed"
+            [truth.HG002]
+            vcf = "t2t.vcf.gz"
+            bed = "t2t.bed"
+            "#,
+        )
+        .unwrap();
+        let happy = |run| {
+            real_run_to_happy(run, PathBuf::from("q.vcf.gz"), &conf.capture, &conf.truth).unwrap()
+        };
+
+        let custom = happy(run(None));
+        assert_eq!(custom.truth_vcf, PathBuf::from("t2t.vcf.gz"));
+        assert_eq!(custom.truth_bed, PathBuf::from("t2t.bed"));
+
+        let mut other = run(None);
+        other.sample = "HG003".to_string();
+        let default = happy(other);
+        assert_eq!(default.truth_vcf, giab::vcf_path(&giab::Patient::HG003));
+        assert_eq!(default.truth_bed, giab::bed_path(&giab::Patient::HG003));
     }
 
     #[test]

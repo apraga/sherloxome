@@ -36,6 +36,17 @@ pub struct Config {
     real: Option<RealConfig>,
     silico: Option<SilicoConfig>,
     pub capture: HashMap<String, String>,
+    /// Custom truth files per patient, e.g. for another reference than GRCh38.
+    /// Patients not listed here use GIAB v4.2.1 (GRCh38).
+    #[serde(default)]
+    pub truth: HashMap<Patient, TruthConfig>,
+}
+
+/// Local truth VCF and BED (high-confidence regions) for a patient
+#[derive(Deserialize, Debug)]
+pub struct TruthConfig {
+    pub vcf: PathBuf,
+    pub bed: PathBuf,
 }
 
 impl Config {
@@ -383,6 +394,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
+            truth: HashMap::new(),
         }
     }
 

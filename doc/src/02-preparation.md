@@ -68,6 +68,12 @@ truseq = "data/ref/capture/truseq-dna-exome-targeted-regions-manifest-v1-2-lifte
 agilent = "data/ref/capture/agilent.targets.grch38.bed"
 # For testing
 agilent-col6a1 = "data/ref/capture/agilent-col6a1.targets.grch38.bed"
+
+# Optional: custom truth VCF and BED (local files) for a patient, e.g. for T2T.
+# Default is GIAB v4.2.1 on GRCh38. The reference must match `fasta`.
+# [truth.HG002]
+# vcf = "data/ref/HG002_chm13_truth.vcf.gz"
+# bed = "data/ref/HG002_chm13_truth.bed"
 ```
 
 See also the [filenaming scheme](050-filenaming.md).
